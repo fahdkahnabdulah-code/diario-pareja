@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────
 // Función programada (cron): se ejecuta una vez al día (00:05 UTC) y elige
 // una hora aleatoria — entre las 10:00 y las 21:00, hora de Madrid — para el
-// check-in con foto de hoy. Escribe el documento en Firestore para que:
+// check-in con foto de hoy. Se puede subir la foto hasta las 00:00 de Madrid. Escribe el documento en Firestore para que:
 //   - checkin-notifier.js sepa cuándo mandar el aviso push
 //   - app.js sepa cuándo activar el botón de "hacer mi foto"
 // Necesita una cuenta de servicio de Firebase (variable de entorno
@@ -14,7 +14,6 @@ const admin = require('firebase-admin');
 const PAREJA_ID = process.env.CHECKIN_PAREJA_ID || 'nuestra-pareja';
 const HORA_INICIO = 10; // 10:00 hora de Madrid
 const HORA_FIN = 21;    // 21:00 hora de Madrid
-const VENTANA_HORAS = 2;
 
 let listo = false;
 try {
@@ -27,6 +26,17 @@ try {
   }
 } catch (e) {
   listo = false;
+}
+
+// Fin del día en Madrid (las 00:00) del día de `t`: hasta ahí se puede hacer la foto.
+function finDiaMadrid(t) {
+  const dia = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(new Date(t));   // YYYY-MM-DD
+  const [y, m, d] = dia.split('-').map(Number);
+  const nominal = Date.UTC(y, m - 1, d + 1, 0, 0, 0);                  // las 00:00 si Madrid fuese UTC
+  const p = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Madrid', timeZoneName: 'shortOffset' })
+    .formatToParts(new Date(nominal - 3 * 3600 * 1000)).find(x => x.type === 'timeZoneName');
+  const off = /GMT([+-]\d+)/.exec((p && p.value) || 'GMT+1');
+  return nominal - (off ? parseInt(off[1], 10) : 1) * 3600 * 1000;
 }
 
 function horaMadridAUtc(fechaBase, horaLocal, minutoLocal) {
@@ -63,7 +73,7 @@ exports.handler = async () => {
     const horaBase = HORA_INICIO + Math.floor(minutoAleatorio / 60);
     const minutoBase = minutoAleatorio % 60;
     const momento = horaMadridAUtc(hoy, horaBase, minutoBase);
-    const ventanaCierre = new Date(momento.getTime() + VENTANA_HORAS * 60 * 60 * 1000);
+    const ventanaCierre = new Date(finDiaMadrid(momento.getTime()));   // hasta las 00:00 de Madrid
 
     await ref.set({
       momento: momento.toISOString(),

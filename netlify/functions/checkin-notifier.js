@@ -29,7 +29,18 @@ try {
   listo = false;
 }
 
-const AVISO_MIN = 30; // el recordatorio sale cuando quedan ~30 min de la ventana de 2 h
+// Fin del día en Madrid (las 00:00) del día de `t`: hasta ahí se puede hacer la foto.
+function finDiaMadrid(t) {
+  const dia = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(new Date(t));   // YYYY-MM-DD
+  const [y, m, d] = dia.split('-').map(Number);
+  const nominal = Date.UTC(y, m - 1, d + 1, 0, 0, 0);                  // las 00:00 si Madrid fuese UTC
+  const p = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Madrid', timeZoneName: 'shortOffset' })
+    .formatToParts(new Date(nominal - 3 * 3600 * 1000)).find(x => x.type === 'timeZoneName');
+  const off = /GMT([+-]\d+)/.exec((p && p.value) || 'GMT+1');
+  return nominal - (off ? parseInt(off[1], 10) : 1) * 3600 * 1000;
+}
+const AVISO_MIN = 120; // el recordatorio sale cuando quedan ~2 h para las 00:00 (Madrid)
+const texto = ms => { const m = Math.max(1, Math.round(ms / 60000)); return m >= 90 ? 'unas ' + Math.round(m / 60) + ' h' : 'unos ' + m + ' min'; };
 
 // Envía a un rol y devuelve 'ok' o el motivo del fallo. Borra la suscripción si ya no existe (404/410).
 async function enviarARol(db, rol, payload) {
@@ -75,9 +86,9 @@ exports.handler = async () => {
       return { statusCode: 200, body: 'aviso inicial: ' + JSON.stringify(resultado) };
     }
 
-    // 2) Recordatorio: quedan ~30 min de la ventana y falta alguna foto
-    if (!data.recordatorio && data.ventanaCierre) {
-      const cierre = new Date(data.ventanaCierre);
+    // 2) Recordatorio: quedan ~2 h para medianoche y falta alguna foto
+    if (!data.recordatorio) {
+      const cierre = new Date(finDiaMadrid(momento));
       const faltan = cierre.getTime() - ahora.getTime();
       if (faltan <= AVISO_MIN * 60000 && faltan > 0) {
         const hecho = rol => !!(data[rol] && data[rol].publicado);
@@ -86,10 +97,9 @@ exports.handler = async () => {
           if (hecho(rol)) continue;
           const otro = rol === 'fahd' ? 'cilia' : 'fahd';
           const quien = otro === 'cilia' ? 'Alba' : 'Abdu';
-          const mins = Math.max(1, Math.round(faltan / 60000));
-          const body = hecho(otro)
-            ? `⏳ ${quien} ya ha subido su foto. Te quedan unos ${mins} min para hacer la tuya`
-            : `⏳ Quedan unos ${mins} min para hacer vuestra foto del día`;
+                    const body = hecho(otro)
+            ? `⏳ ${quien} ya ha subido su foto. Te quedan ${texto(faltan)} para hacer la tuya`
+            : `⏳ Quedan ${texto(faltan)} para hacer vuestra foto del día`;
           resultado[rol] = await enviarARol(db, rol, JSON.stringify({ title: '+Dopamina', body, tag: 'checkin-recordatorio' }));
         }
         await ref.set({ recordatorio: true, avisoRecordatorio: { en: ahora.toISOString(), ...resultado } }, { merge: true });
