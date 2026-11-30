@@ -1442,7 +1442,7 @@ async function seedDemoData() {
 // ─────────────────────────────────────────────
 // CHECK DIARIO CON FOTO (estilo BeReal)
 // Una vez al día, a una hora aleatoria (la decide schedule-checkin.js en el
-// servidor), cada uno tiene una ventana de 2h para subir una foto (frontal +
+// servidor), cada uno puede subir una foto hasta las 00:00 (Madrid) (frontal +
 // trasera combinadas). No ves la foto de tu pareja hasta subir la tuya.
 // ─────────────────────────────────────────────
 let checkinStream = null;
@@ -1453,6 +1453,17 @@ let checkinCanvasFinal = null; // foto compuesta lista para subir (se confirma t
 let checkinUnsub = null;       // listener en vivo mientras el modal está abierto
 let checkinModo = 'estado';    // 'estado' | 'captura' (en captura no se repinta por cambios remotos)
 const CHECKIN_EMOJIS = ['❤️', '😍', '😂', '🥺'];
+
+// Fin del día en Madrid (las 00:00) del día de `t`: hasta ahí se puede hacer la foto.
+function finDiaMadrid(t) {
+  const dia = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(new Date(t));   // YYYY-MM-DD
+  const [y, m, d] = dia.split('-').map(Number);
+  const nominal = Date.UTC(y, m - 1, d + 1, 0, 0, 0);                  // las 00:00 si Madrid fuese UTC
+  const p = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Madrid', timeZoneName: 'shortOffset' })
+    .formatToParts(new Date(nominal - 3 * 3600 * 1000)).find(x => x.type === 'timeZoneName');
+  const off = /GMT([+-]\d+)/.exec((p && p.value) || 'GMT+1');
+  return nominal - (off ? parseInt(off[1], 10) : 1) * 3600 * 1000;
+}
 
 function todayKey() {
   return new Date().toISOString().slice(0, 10);
@@ -1751,7 +1762,7 @@ async function subirCheckin() {
     const ahora = new Date();
     const snap = await getDoc(checkinRef(dateKey));
     const data = snap.data();
-    const tarde = !!(data && data.ventanaCierre && ahora > new Date(data.ventanaCierre));
+    const tarde = !!(data && data.momento && ahora.getTime() > finDiaMadrid(new Date(data.momento).getTime()));
 
     await setDoc(checkinRef(dateKey), {
       [currentRole.role]: { publicado: true, fotoUrl: url, subidoEn: ahora.toISOString(), tarde, pie }
