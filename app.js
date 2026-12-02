@@ -683,7 +683,12 @@ async function loadFotos() {
       const x = docSnap.data() || {};
       const yo = x[currentRole.role];
       const suya = x[currentRole.partner];
-      if (!yo || !yo.publicado || !yo.fotoUrl) return;
+      if (!yo || !yo.publicado || !yo.fotoUrl) {
+        // Día ya cerrado en el que tu pareja subió la suya y tú no: se puede subir atrasada.
+        const cerrado = docSnap.id < todayKey() || (x.ventanaCierre && Date.now() > new Date(x.ventanaCierre).getTime());
+        if (cerrado && suya && suya.publicado && suya.fotoUrl) dias.push({ id: docSnap.id, falta: true });
+        return;
+      }
       dias.push({
         id: docSnap.id,
         yo,
@@ -706,6 +711,19 @@ async function loadFotos() {
         mesActual = mes;
         const [yy, mm] = mes.split('-');
         html += `<h3 class="fotos-mes">${MESES_LARGO[+mm - 1] || mes} ${yy}</h3>`;
+      }
+      if (d.falta) {
+        html += `
+        <div class="foto-dia">
+          <div class="foto-dia-fecha">${escapeHtml(fechaLegible(d.id))}</div>
+          <div class="foto-par">
+            <div class="foto-espera foto-falta">
+              <span>📷 ${escapeHtml(nombreOtro)} subió su foto este día y tú no. Sube la tuya (saldrá marcada como tarde) para ver la suya.</span>
+              <button type="button" class="btn-secondary btn-foto-tarde" data-dia="${escapeAttr(d.id)}">Subir foto atrasada</button>
+            </div>
+          </div>
+        </div>`;
+        return;
       }
       // Reacciones y comentarios, como en el check (solo cuando las dos fotos ya están)
       const reac = d.suya ? Object.entries(d.reacciones).filter(([, em]) => !!em).map(([rol, em]) =>
@@ -732,6 +750,9 @@ async function loadFotos() {
         </div>`;
     });
     box.innerHTML = html;
+    box.querySelectorAll('.btn-foto-tarde').forEach(b => {
+      b.addEventListener('click', () => abrirCheckinAtrasado(b.dataset.dia));
+    });
     box.querySelectorAll('img[data-full]').forEach(img => {
       img.addEventListener('click', () => abrirFotoGrande(img.dataset.full, img.dataset.front, img.dataset.back));
     });
@@ -1451,6 +1472,7 @@ let checkinFotoFrontal = null;
 let checkinFotoTrasera = null;
 let checkinCanvasFinal = null; // foto compuesta lista para subir (se confirma tras el pie de foto)
 let checkinUnsub = null;       // listener en vivo mientras el modal está abierto
+let checkinFechaAtrasada = null; // día (YYYY-MM-DD) cuando se sube una foto atrasada
 let checkinModo = 'estado';    // 'estado' | 'captura' (en captura no se repinta por cambios remotos)
 const CHECKIN_EMOJIS = ['❤️', '😍', '😂', '🥺'];
 
@@ -1505,7 +1527,15 @@ async function abrirModalCheckin() {
   }, () => {});
 }
 
+function abrirCheckinAtrasado(dia) {
+  checkinFechaAtrasada = dia;
+  $('modal-checkin').hidden = false;
+  if (checkinUnsub) { checkinUnsub(); checkinUnsub = null; }
+  iniciarCapturaCheckin();
+}
+
 function cerrarModalCheckin() {
+  checkinFechaAtrasada = null;
   if (checkinUnsub) { checkinUnsub(); checkinUnsub = null; }
   checkinModo = 'estado';
   checkinCanvasFinal = null;
@@ -1655,6 +1685,7 @@ async function iniciarCapturaCheckin() {
   checkinPaso = 'frontal';
   body.innerHTML = `
     <div class="checkin-camera-wrap">
+      ${checkinFechaAtrasada ? `<p class="hint-text">Foto atrasada del ${escapeHtml(fechaLegible(checkinFechaAtrasada))}</p>` : ''}
       <video id="checkin-video" autoplay playsinline muted></video>
       <p class="hint-text" id="checkin-step-label">Paso 1 de 2 — foto frontal (tu cara)</p>
       <button id="btn-checkin-capturar" class="btn-primary"><svg class="dp-ic dp-lbl-ic" style="--ic:18px" aria-hidden="true"><use href="#ic-camara"/></svg>Capturar</button>
@@ -1753,7 +1784,8 @@ async function subirCheckin() {
   $('checkin-body').innerHTML = '<p class="hint-text">Subiendo tu foto...</p>';
   try {
     const blob = await new Promise(res => checkinCanvasFinal.toBlob(res, 'image/jpeg', 0.85));
-    const dateKey = todayKey();
+    const atrasada = checkinFechaAtrasada;
+    const dateKey = atrasada || todayKey();
     const path = `checkins/${currentRole.parejaId}/${dateKey}/${currentRole.role}.jpg`;
     const sref = storageRef(storage, path);
     await uploadBytes(sref, blob);
@@ -1762,7 +1794,7 @@ async function subirCheckin() {
     const ahora = new Date();
     const snap = await getDoc(checkinRef(dateKey));
     const data = snap.data();
-    const tarde = !!(data && data.momento && ahora.getTime() > finDiaMadrid(new Date(data.momento).getTime()));
+    const tarde = !!atrasada || !!(data && data.momento && ahora.getTime() > finDiaMadrid(new Date(data.momento).getTime()));
 
     await setDoc(checkinRef(dateKey), {
       [currentRole.role]: { publicado: true, fotoUrl: url, subidoEn: ahora.toISOString(), tarde, pie }
@@ -1786,6 +1818,13 @@ async function subirCheckin() {
     checkinFotoFrontal = null;
     checkinFotoTrasera = null;
     checkinCanvasFinal = null;
+    if (atrasada) {
+      // Foto atrasada: sin premios del día; se avisa a tu pareja y se vuelve a las fotos.
+      enviarPush(currentRole.partner, '+Dopamina', `📷 ${currentRole.displayName} ha subido su foto atrasada del ${fechaLegible(atrasada).toLowerCase()}`, 'checkin-atrasada');
+      cerrarModalCheckin();
+      loadFotos();
+      return;
+    }
     mascotaPremio('photoCheck');
     Nosotros.registrar('check').then(() => Nosotros.evaluar());
     await renderCheckinEstado();

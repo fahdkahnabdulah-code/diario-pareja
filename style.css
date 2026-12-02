@@ -681,3 +681,6 @@ header { padding-top: env(safe-area-inset-top, 0px); }
 .dw-btn-danger .dp-lbl-ic, .dw-btn-soft .dp-lbl-ic { margin-right: 0; }
 .dw-btn-soft .dp-lbl-ic { margin-right: 6px; }
 .dw-more { display: inline-flex; align-items: center; justify-content: center; }
+
+.foto-espera.foto-falta { flex-direction: column; gap: 10px; padding: 14px; }
+.foto-espera.foto-falta .btn-foto-tarde { width: auto; padding: 8px 14px; font-size: 13px; }
