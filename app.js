@@ -1689,9 +1689,13 @@ async function iniciarCapturaCheckin() {
       <video id="checkin-video" autoplay playsinline muted></video>
       <p class="hint-text" id="checkin-step-label">Paso 1 de 2 — foto frontal (tu cara)</p>
       <button id="btn-checkin-capturar" class="btn-primary"><svg class="dp-ic dp-lbl-ic" style="--ic:18px" aria-hidden="true"><use href="#ic-camara"/></svg>Capturar</button>
+      <button id="btn-checkin-galeria" class="btn-secondary" type="button">Elegir de la galería</button>
+      <input id="checkin-galeria" type="file" accept="image/*" hidden />
     </div>
   `;
   $('btn-checkin-capturar')?.addEventListener('click', capturarFotoCheckin);
+  $('btn-checkin-galeria')?.addEventListener('click', () => $('checkin-galeria')?.click());
+  $('checkin-galeria')?.addEventListener('change', elegirFotoGaleriaCheckin);
   await iniciarStreamCamara('user');
 }
 
@@ -1701,7 +1705,9 @@ async function iniciarStreamCamara(facing) {
     const video = $('checkin-video');
     if (video) { video.srcObject = checkinStream; video.style.transform = facing === 'user' ? 'scaleX(-1)' : ''; }
   } catch (e) {
-    $('checkin-body').innerHTML = '<p class="hint-text">No se pudo acceder a la cámara. Revisa los permisos del navegador.</p>';
+    const label = $('checkin-step-label');
+    if (label) label.textContent += ' — cámara no disponible: elige una foto de la galería';
+    else $('checkin-body').innerHTML = '<p class="hint-text">No se pudo acceder a la cámara. Revisa los permisos del navegador.</p>';
   }
 }
 
@@ -1720,7 +1726,31 @@ async function capturarFotoCheckin() {
   canvas.height = video.videoHeight;
   const cx = canvas.getContext('2d'); if (checkinPaso === 'frontal') { cx.translate(canvas.width, 0); cx.scale(-1, 1); } cx.drawImage(video, 0, 0);
   pararStreamCamara();
+  await avanzarCheckin(canvas);
+}
 
+// Foto elegida de la galería para el paso actual (frontal o trasera), en vez de la cámara.
+async function elegirFotoGaleriaCheckin(ev) {
+  const file = ev.target.files && ev.target.files[0];
+  ev.target.value = '';
+  if (!file) return;
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const MAX = 1600, k = Math.min(1, MAX / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bmp.width * k);
+    canvas.height = Math.round(bmp.height * k);
+    canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    if (bmp.close) bmp.close();
+    pararStreamCamara();
+    await avanzarCheckin(canvas);
+  } catch (e) {
+    const label = $('checkin-step-label');
+    if (label) label.textContent = 'No se pudo abrir esa foto. Prueba con otra.';
+  }
+}
+
+async function avanzarCheckin(canvas) {
   if (checkinPaso === 'frontal') {
     checkinFotoFrontal = canvas;
     checkinPaso = 'trasera';
