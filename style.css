@@ -684,3 +684,6 @@ header { padding-top: env(safe-area-inset-top, 0px); }
 
 .foto-espera.foto-falta { flex-direction: column; gap: 10px; padding: 14px; }
 .foto-espera.foto-falta .btn-foto-tarde { width: auto; padding: 8px 14px; font-size: 13px; }
+
+.juntos-lock-msg { margin: 8px 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--gold-light); color: var(--gold-dark); font-size: 13px; line-height: 1.4; }
+.shared-section.juntos-ocupado textarea { opacity: .6; }
