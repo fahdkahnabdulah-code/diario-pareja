@@ -705,3 +705,4 @@ header { padding-top: env(safe-area-inset-top, 0px); }
 .entry-done-actions { display: flex; flex-direction: column; gap: 8px; width: 100%; margin-top: 8px; }
 .entry-done-actions button { width: 100%; }
 .entry-status-banner[hidden] { display: none !important; }
+.entry-status-banner.status-done.entry-done { background: linear-gradient(135deg, var(--pink-light), var(--teal-light)); border: 1px solid var(--border); box-shadow: var(--shadow-card); color: var(--teal-dark); }
