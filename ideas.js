@@ -307,6 +307,27 @@
     aviso.hidden = !texto;
   }
 
+  // ── Preguntas del día: solo 2 de las 4, iguales para los dos y rotando ──
+  // Cada 2 días salen las 4 sin repetirse; las que ya tienen texto guardado se siguen viendo.
+  var Q_KEYS = ['sentimiento', 'gracias', 'pendiente', 'pregunta'];
+  function preguntasDelDia(dia) {
+    var o = perm(4, Math.floor(dia / 2) * 7919 + 55), par = dia % 2;
+    return [Q_KEYS[o[par * 2]], Q_KEYS[o[par * 2 + 1]]];
+  }
+  function aplicarPreguntas(iso) {
+    var toca = preguntasDelDia(diaDe(iso));
+    Q_KEYS.forEach(function (k) {
+      var tas = ['self_', 'partner_'].map(function (pre) { return document.getElementById(pre + k); }).filter(Boolean);
+      var ver = toca.indexOf(k) >= 0 || tas.some(function (t) { return t.value.trim() || document.activeElement === t; });
+      if (k === 'pregunta') {
+        var sec = document.getElementById('pregunta-section');
+        if (sec) sec.classList.toggle('q-off', !ver);
+      } else {
+        tas.forEach(function (t) { var f = t.closest('.field'); if (f) f.classList.toggle('q-off', !ver); });
+      }
+    });
+  }
+
   function aplicarDia(iso) {
     var dia = diaDe(iso);
 
@@ -359,6 +380,7 @@
       if (v !== ultima) { ultima = v; aplicarDia(v); }
       campos.forEach(function (c) { c.sync(); }); // por si la app rellena/vacía los campos
       aplicarJuntos(v);
+      aplicarPreguntas(v);
       // la pregunta del día puede quedar libre otra vez (al volver a escribir hoy)
       var pq2 = document.getElementById('pd-question');
       if (pq2 && !pq2.dataset.fija && !pq2.textContent) aplicarDia(v);
