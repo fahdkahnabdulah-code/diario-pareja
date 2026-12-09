@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────
 // Función programada (cron, cada 30 minutos): la sección "Juntos" del diario
 // solo se abre 1–2 días por semana (al azar pero espaciados). Si hoy toca y
-// ya son las 18:00 en Madrid, manda un push a los dos y apunta en Firestore
+// ya son las 10:00 en Madrid, manda un push a los dos y apunta en Firestore
 // que ya se avisó, para no repetir.
 // La elección de los días es la misma que hace ideas.js en la app (si se
 // cambia una, hay que cambiar la otra).
@@ -9,7 +9,7 @@
 // Sin ellas no hace nada (no-op seguro).
 // ─────────────────────────────────────────────
 const PAREJA_ID = process.env.CHECKIN_PAREJA_ID || 'nuestra-pareja';
-const HORA_AVISO = 18; // a partir de las 18:00, hora de Madrid
+const HORA_AVISO = 10; // a partir de las 10:00, hora de Madrid
 
 // ── Qué días toca (idéntico a ideas.js) ──
 function rng(seed) {
@@ -77,16 +77,21 @@ exports.handler = async () => {
       body: '✨ Hoy toca «Juntos»: planes, recuerdos y sueños para los dos',
       tag: 'juntos'
     });
-    const envios = [];
-    subsSnap.forEach(docSnap => {
+    const resultado = {};
+    await Promise.all(subsSnap.docs.map(async docSnap => {
       const sub = docSnap.data()?.sub;
-      if (sub && sub.endpoint) {
-        envios.push(webpush.sendNotification(sub, payload, { TTL: 86400, urgency: 'high' }).catch(() => {}));
+      if (!sub || !sub.endpoint) { resultado[docSnap.id] = 'sin-suscripcion'; return; }
+      try {
+        await webpush.sendNotification(sub, payload, { TTL: 86400, urgency: 'high' });
+        resultado[docSnap.id] = 'ok';
+      } catch (e) {
+        const code = e && e.statusCode;
+        if (code === 404 || code === 410) { await docSnap.ref.delete().catch(() => {}); resultado[docSnap.id] = 'suscripcion-caducada'; }
+        else resultado[docSnap.id] = 'error-' + (code || 'red');
       }
-    });
-    await Promise.all(envios);
-    await ref.set({ notificado: true, enviadoEn: new Date().toISOString() }, { merge: true });
-    return { statusCode: 200, body: `avisos enviados: ${envios.length}` };
+    }));
+    await ref.set({ notificado: true, enviadoEn: new Date().toISOString(), resultado }, { merge: true });
+    return { statusCode: 200, body: 'avisos: ' + JSON.stringify(resultado) };
   } catch (e) {
     return { statusCode: 200, body: 'no-op: ' + (e && e.message ? e.message : 'error desconocido') };
   }
