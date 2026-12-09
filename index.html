@@ -306,6 +306,12 @@
           <p class="pregunta-nota" id="pd-nota">Se verá junto a la respuesta de tu pareja cuando los dos hayáis escrito.</p>
         </div>
 
+        <!-- Guardar la parte diaria (preguntas + pregunta del día) -->
+        <div class="save-row" id="save-row-diario">
+          <button id="btn-save" class="btn-primary">Guardar entrada</button>
+          <p id="save-msg" class="save-msg"></p>
+        </div>
+
         <!-- Sección compartida: solo se abre 1–2 días por semana (lo decide ideas.js) -->
         <div class="shared-section" id="shared-section" data-estado="abierto">
           <div class="shared-title">Juntos</div>
@@ -328,14 +334,16 @@
               <textarea id="shared_logro" placeholder="Lo que logramos..."></textarea>
             </div>
           </div>
+          <div class="save-row shared-save" id="save-row-juntos">
+            <button id="btn-save-juntos" class="btn-primary">Guardar Juntos</button>
+            <p id="save-msg-juntos" class="save-msg"></p>
+          </div>
         </div>
 
         <div class="actions">
-          <button id="btn-save" class="btn-primary">Guardar entrada</button>
           <button id="btn-export" class="btn-secondary">Exportar texto</button>
           <button id="btn-volver-hoy" class="btn-secondary" hidden>← Volver a hoy</button>
         </div>
-        <p id="save-msg" class="save-msg"></p>
 
       </div>
     </div>

@@ -381,8 +381,8 @@ async function saveEntry() {
     const yaCompletadaAntes = !!antesData?.completado?.[currentRole.role];
     const parejaYaCompleta = !!antesData?.completado?.[currentRole.partner];
 
-    // Solo se escribe el propio lado (y lo compartido) para no pisar lo que
-    // haya guardado ya la otra persona en esta misma fecha.
+    // Solo se escribe el propio lado (lo compartido de «Juntos» tiene su propio botón)
+    // para no pisar lo que haya guardado ya la otra persona en esta misma fecha.
     const cuerpo = {
       date: data.date,
       autores: { [currentRole.role]: data.nombreSelf },
@@ -393,20 +393,10 @@ async function saveEntry() {
     // La pregunta del día se guarda con su texto, para que el historial la
     // muestre tal cual fue ese día aunque cambie la lista de preguntas.
     if (data.preguntaDia) cuerpo.preguntaDia = data.preguntaDia;
-    // "Juntos" solo se guarda los días que toca (o si ya tenía algo escrito),
-    // para no pisar con textos vacíos.
-    const haySharedEscrito = Object.values(data.shared).some(v => String(v).trim());
-    // Si tu pareja está editando "Juntos" en este momento, no se toca lo compartido.
-    const juntosOcupado = !!lockPartner;
-    if (!juntosOcupado && (!window.Juntos || window.Juntos.esDia(data.date) || haySharedEscrito)) cuerpo.shared = data.shared;
     await setDoc(ref, cuerpo, { merge: true });
-    sharedDirty = false;
-    liberarLockJuntos(data.date);
     const esHoy = data.date === todayISO();
     const cuando = esHoy ? 'de hoy' : `del ${fechaLegible(data.date).toLowerCase()}`;
-    setMsg('save-msg', juntosOcupado && haySharedEscrito
-      ? `✓ Guardada${esHoy ? '' : ' ' + cuando}. «Juntos» no se guardó: ${nombrePorRol(currentRole.partner)} lo está editando`
-      : `✓ Entrada ${esHoy ? '' : cuando + ' '}guardada y sincronizada`, '#0f6e56');
+    setMsg('save-msg', `✓ Entrada ${esHoy ? '' : cuando + ' '}guardada y sincronizada`, '#0f6e56');
     Nosotros.registrar('entrada').then(() => Nosotros.evaluar());
     setTimeout(() => setMsg('save-msg', ''), 5000);
     if (!yaCompletadaAntes) {
@@ -418,7 +408,8 @@ async function saveEntry() {
     }
     if (data.date === todayISO()) mascotaPremio('diary');
     loadRacha();
-    enterComposeForDate(data.date); // refresca el banner de estado con los datos ya guardados
+    // refresca el banner de estado sin recargar el formulario (así no se pierde lo que lleves escrito en «Juntos»)
+    try { pintarBannerEstado((await getDoc(ref)).data() || null, data.date); } catch (e2) { /* el banner se actualizará al volver a abrir */ }
   } catch (e) {
     setMsg('save-msg', `Error al guardar (${(e && (e.code || e.message)) || 'sin conexión'}). Comprueba tu conexión e inténtalo de nuevo.`, '#a32d2d');
   }
@@ -432,6 +423,7 @@ const LOCK_MS = 3 * 60 * 1000;     // cuánto dura el aviso sin actividad
 const LOCK_LATIDO_MS = 45 * 1000;  // cada cuánto se renueva mientras escribes
 const SHARED_IDS = ['shared_hacer', 'shared_recuerdo', 'shared_sueno', 'shared_logro'];
 let lockUnsub = null, lockTimer = null, lockData = null, lockPartner = null, lockLatidoAt = 0, sharedDirty = false;
+const sharedCampos = new Set();   // campos de «Juntos» que has tocado desde que se abrió la entrada
 
 function lockRef(date) { return doc(db, 'parejas', currentRole.parejaId, 'juntosLock', date); }
 function lockVigente(l) {
@@ -485,7 +477,7 @@ async function recargarSharedJuntos() {
 function vigilarLockJuntos(fecha) {
   if (lockUnsub) { lockUnsub(); lockUnsub = null; }
   if (lockTimer) { clearInterval(lockTimer); lockTimer = null; }
-  lockData = null; lockPartner = null; lockLatidoAt = 0; sharedDirty = false;
+  lockData = null; lockPartner = null; lockLatidoAt = 0; sharedDirty = false; sharedCampos.clear();
   if (!fecha) return;
   lockUnsub = onSnapshot(lockRef(fecha), snap => {
     lockData = snap.exists() ? snap.data() : null;
@@ -494,8 +486,9 @@ function vigilarLockJuntos(fecha) {
   lockTimer = setInterval(evaluarLockJuntos, 15000);
 }
 
-async function tomarLockJuntos() {
+async function tomarLockJuntos(ev) {
   sharedDirty = true;
+  if (ev && ev.target && ev.target.id) sharedCampos.add(ev.target.id);
   const fecha = $('entry-date').value;
   if (!fecha || lockPartner || Date.now() - lockLatidoAt < LOCK_LATIDO_MS) return;
   lockLatidoAt = Date.now();
@@ -510,7 +503,38 @@ function liberarLockJuntos(fecha) {
   deleteDoc(lockRef(fecha)).catch(() => {});
 }
 
+// Guarda solo «Juntos», y solo los campos que has tocado (no pisa lo que haya escrito tu pareja en los demás)
+async function saveJuntos() {
+  const MSG = 'save-msg-juntos';
+  const fecha = $('entry-date').value;
+  if (!fecha) { setMsg(MSG, 'Selecciona una fecha primero.', '#a32d2d'); return; }
+  if (lockPartner) { setMsg(MSG, `${nombrePorRol(currentRole.partner)} está editando «Juntos». Espera a que termine.`, '#a32d2d'); return; }
+  const campos = [...sharedCampos];
+  if (!campos.length) { setMsg(MSG, 'No hay cambios nuevos en «Juntos».', '#6b6b6b'); setTimeout(() => setMsg(MSG, ''), 3000); return; }
+  try {
+    const ref = doc(db, 'parejas', currentRole.parejaId, 'entradas', fecha);
+    let existe = false;
+    try { existe = (await getDoc(ref)).exists(); } catch (e) { existe = true; /* si no se puede leer, no se crea estructura nueva */ }
+    const shared = {};
+    campos.forEach(id => { shared[id.replace('shared_', '')] = $(id).value; });
+    const cuerpo = { date: fecha, shared };
+    if (!existe) cuerpo.respuestas = {}; // para que el historial no la dé por completa
+    await setDoc(ref, cuerpo, { merge: true });
+    const escribio = campos.some(id => ($(id).value || '').trim());
+    sharedCampos.clear();
+    sharedDirty = false;
+    liberarLockJuntos(fecha);
+    const esHoy = fecha === todayISO();
+    setMsg(MSG, `✓ «Juntos» ${esHoy ? '' : 'del ' + fechaLegible(fecha).toLowerCase() + ' '}guardado y sincronizado`, '#0f6e56');
+    setTimeout(() => setMsg(MSG, ''), 5000);
+    if (escribio) enviarPush(currentRole.partner, '+Dopamina', `✨ ${currentRole.displayName} ha escrito en «Juntos»`, 'juntos-' + fecha);
+  } catch (e) {
+    setMsg(MSG, `Error al guardar (${(e && (e.code || e.message)) || 'sin conexión'}). Inténtalo de nuevo.`, '#a32d2d');
+  }
+}
+
 function setupLockJuntos() {
+  $('btn-save-juntos')?.addEventListener('click', saveJuntos);
   SHARED_IDS.forEach(id => $(id)?.addEventListener('input', tomarLockJuntos));
   // Si cierras o minimizas la app, se libera enseguida en vez de esperar a que caduque
   document.addEventListener('visibilitychange', () => {
@@ -641,6 +665,7 @@ async function enterComposeForDate(dateStr) {
   document.querySelectorAll('#tab-nueva .person-col').forEach(col => col.classList.remove('readonly'));
   document.querySelectorAll('#tab-nueva input, #tab-nueva textarea').forEach(el => { el.disabled = false; });
   $('btn-save').hidden = false;
+  $('btn-save-juntos').hidden = false;
   $('btn-volver-hoy').hidden = true;
 
   prefillNames();
@@ -725,6 +750,7 @@ function verEntradaCompleta(e) {
   document.querySelectorAll('#tab-nueva .person-col').forEach(col => col.classList.add('readonly'));
   document.querySelectorAll('#tab-nueva input, #tab-nueva textarea').forEach(el => { el.disabled = true; });
   $('btn-save').hidden = true;
+  $('btn-save-juntos').hidden = true;
   $('btn-volver-hoy').hidden = false;
   $('entry-status-banner').hidden = true;
   vigilarLockJuntos(null);

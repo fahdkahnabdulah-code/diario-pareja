@@ -689,3 +689,9 @@ header { padding-top: env(safe-area-inset-top, 0px); }
 .shared-section.juntos-ocupado textarea { opacity: .6; }
 
 .q-off { display: none !important; }
+
+.save-row { display: flex; flex-direction: column; gap: 6px; }
+.save-row .btn-primary { width: 100%; }
+.save-row .save-msg:empty { display: none; }
+.shared-section .shared-save { margin-top: 4px; }
+.shared-section[data-estado="cerrado"] .shared-save { display: none; }
