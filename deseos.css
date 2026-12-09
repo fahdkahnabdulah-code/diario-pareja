@@ -15,8 +15,7 @@ body.dw-abierto { overflow: hidden; }
 /* botones */
 .dw-btn { border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; padding: 9px 13px; border-radius: 999px; cursor: pointer; }
 .dw-btn:active { transform: scale(.97); }
-.dw-btn-main { background: var(--pink-dark); color: var(--bg); border-color: var(--pink-dark); }
-@media (prefers-color-scheme: light) { .dw-btn-main { color: #fff; } }
+.dw-btn-main { background: var(--pink-dark); color: var(--on-pink); border-color: var(--pink-dark); }
 .dw-btn-soft { background: var(--pink-light); color: var(--pink-dark); border-color: transparent; }
 .dw-btn-danger { color: #a32d2d; }
 .dw-btn-big { padding: 13px 20px; font-size: 15px; }
