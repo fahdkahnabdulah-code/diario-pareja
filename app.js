@@ -409,7 +409,9 @@ async function saveEntry() {
     if (data.date === todayISO()) mascotaPremio('diary');
     loadRacha();
     // refresca el banner de estado sin recargar el formulario (así no se pierde lo que lleves escrito en «Juntos»)
+    editandoEntrada = false;
     try { pintarBannerEstado((await getDoc(ref)).data() || null, data.date); } catch (e2) { /* el banner se actualizará al volver a abrir */ }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (e) {
     setMsg('save-msg', `Error al guardar (${(e && (e.code || e.message)) || 'sin conexión'}). Comprueba tu conexión e inténtalo de nuevo.`, '#a32d2d');
   }
@@ -658,6 +660,7 @@ async function loadHistory() {
 // ─────────────────────────────────────────────
 async function enterComposeForDate(dateStr) {
   const fecha = dateStr || todayISO();
+  editandoEntrada = false;
   $('entry-date').value = fecha;
 
   const tab = $('tab-nueva');
@@ -703,23 +706,56 @@ async function enterComposeForDate(dateStr) {
   pintarLockJuntos();
 }
 
+// Estado de la entrada del día. Si ya enviaste tu parte, en vez del formulario se ve una
+// tarjeta «Entrada enviada» (con «Ver / editar mi entrada»); el formulario sigue debajo, oculto.
+let editandoEntrada = false;   // true tras pulsar «Ver / editar mi entrada»
+let estadoEntradaActual = null; // { e, dateStr } para repintar sin volver a leer
+
 function pintarBannerEstado(e, dateStr) {
+  estadoEntradaActual = { e, dateStr };
   const banner = $('entry-status-banner');
+  const tab = $('tab-nueva');
   if (!banner) return;
-  banner.classList.remove('status-done');
+  banner.classList.remove('status-done', 'entry-done');
+  tab?.classList.remove('entrada-hecha');
   if (!e) { banner.hidden = true; return; }
   const { self, ambos } = estadoCompletado(e);
-  const cuando = dateStr === todayISO() ? 'de hoy' : `del ${dateStr}`;
-  if (ambos) {
-    banner.textContent = `✓ Esta entrada ${cuando} ya está completa por los dos — puedes verla en Historial.`;
+  const nombreOtro = nombrePorRol(currentRole.partner) || 'tu pareja';
+  const esHoy = dateStr === todayISO();
+  const cuando = esHoy ? 'de hoy' : `del ${fechaLegible(dateStr).toLowerCase()}`;
+  if (!self) { banner.hidden = true; return; }
+
+  if (editandoEntrada) {
+    // Estás viendo/editando tu parte: el formulario se enseña y se deja una nota
+    banner.textContent = ambos
+      ? `✏️ Editando tu parte ${cuando}. ${nombreOtro} ya escribió la suya.`
+      : `✏️ Editando tu parte ${cuando}. Guarda para que se actualice.`;
     banner.classList.add('status-done');
     banner.hidden = false;
-  } else if (self) {
-    banner.textContent = `✓ Ya escribiste tu parte ${cuando}. Te avisaremos cuando ${nombrePorRol(currentRole.partner)} complete la suya.`;
-    banner.hidden = false;
-  } else {
-    banner.hidden = true;
+    return;
   }
+
+  tab?.classList.add('entrada-hecha');
+  banner.classList.add('status-done', 'entry-done');
+  banner.innerHTML = `
+    <div class="entry-done-check">✓</div>
+    <div class="entry-done-title">${ambos ? `Entrada ${cuando} completa` : `Entrada ${cuando} enviada`}</div>
+    <p class="entry-done-text">${ambos
+      ? `${escapeHtml(nombreOtro)} y tú ya habéis escrito. ¡Ya podéis verla!`
+      : `Esperando a que ${escapeHtml(nombreOtro)} escriba la suya. Te avisaremos cuando la complete.`}</p>
+    <div class="entry-done-actions">
+      ${ambos ? '<button type="button" class="btn-primary" data-ed="ver">Ver entrada completa</button>' : ''}
+      <button type="button" class="${ambos ? 'btn-secondary' : 'btn-primary'}" data-ed="editar">Ver / editar mi entrada</button>
+      <button type="button" class="btn-secondary" data-ed="historial">Ir al historial</button>
+    </div>`;
+  banner.hidden = false;
+  banner.querySelector('[data-ed="editar"]').addEventListener('click', () => {
+    editandoEntrada = true;
+    pintarBannerEstado(e, dateStr);
+    document.querySelectorAll('#tab-nueva textarea').forEach(autoGrow);
+  });
+  banner.querySelector('[data-ed="historial"]').addEventListener('click', () => showTab('historial'));
+  banner.querySelector('[data-ed="ver"]')?.addEventListener('click', () => verEntradaCompleta(e));
 }
 
 function verEntradaCompleta(e) {
@@ -746,6 +782,7 @@ function verEntradaCompleta(e) {
   $('shared_logro').value = e.shared?.logro || '';
 
   const tab = $('tab-nueva');
+  tab.classList.remove('entrada-hecha');
   tab.classList.add('viewing-full');
   document.querySelectorAll('#tab-nueva .person-col').forEach(col => col.classList.add('readonly'));
   document.querySelectorAll('#tab-nueva input, #tab-nueva textarea').forEach(el => { el.disabled = true; });

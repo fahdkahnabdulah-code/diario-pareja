@@ -695,3 +695,13 @@ header { padding-top: env(safe-area-inset-top, 0px); }
 .save-row .save-msg:empty { display: none; }
 .shared-section .shared-save { margin-top: 4px; }
 .shared-section[data-estado="cerrado"] .shared-save { display: none; }
+
+/* Entrada ya enviada: tarjeta en lugar del formulario */
+#tab-nueva.entrada-hecha .cols, #tab-nueva.entrada-hecha #pregunta-section, #tab-nueva.entrada-hecha #save-row-diario { display: none !important; }
+.entry-status-banner.entry-done { padding: 22px 18px; display: flex; flex-direction: column; align-items: center; gap: 8px; border-radius: var(--radius); font-weight: 500; }
+.entry-done-check { width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 700; background: var(--teal-dark); color: #fff; }
+.entry-done-title { font-size: 17px; font-weight: 700; }
+.entry-done-text { margin: 0; font-size: 13px; line-height: 1.45; }
+.entry-done-actions { display: flex; flex-direction: column; gap: 8px; width: 100%; margin-top: 8px; }
+.entry-done-actions button { width: 100%; }
+.entry-status-banner[hidden] { display: none !important; }
