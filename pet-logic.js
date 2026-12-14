@@ -398,6 +398,22 @@
         });
       });
     },
+    // Guarda solo el récord de un juguete (sin cuidar a Dopi): red de seguridad por si la acción de jugar
+    // falla al terminar la partida (cansada, sin conexión, muerta…) y el récord se perdería.
+    recordScore: function (fb, coupleId, uid, toyId, score) {
+      var ref = PetStore.ref(fb, coupleId);
+      var sc = Math.max(0, Math.min(99999, score | 0));
+      return fb.runTransaction(fb.db, function (tx) {
+        return tx.get(ref).then(function (snap) {
+          if (!snap.exists() || !toyById(toyId) || sc <= 0) return { saved: false };
+          var s = snap.data(), prev = ((s.records || {})[toyId] || {})[uid] || 0;
+          if (sc <= prev) return { saved: false, prev: prev };
+          var rec = {}; rec[toyId] = {}; rec[toyId][uid] = sc;
+          tx.set(ref, { records: rec }, { merge: true });
+          return { saved: true, prev: prev, score: sc };
+        });
+      });
+    },
     reward: function (fb, coupleId, people, uid, kind) {
       var ref = PetStore.ref(fb, coupleId);
       return fb.runTransaction(fb.db, function (tx) {

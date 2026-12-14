@@ -480,12 +480,38 @@
   }
 
   /* ---------- acciones (escritura en Firestore) ---------- */
+  // Si al terminar un juego grande la acción de jugar falla (cansada, sin conexión, ocupada…), el récord se guarda aparte
+  var RECS_KEY = 'dopi_records_pend';
+  function pendRecs() { try { return JSON.parse(localStorage.getItem(RECS_KEY) || '[]'); } catch (e) { return []; } }
+  function setPendRecs(l) { try { localStorage.setItem(RECS_KEY, JSON.stringify(l)); } catch (e) { } }
+  function saveRecordOnly(toyId, score, quiet) {
+    if (!ctx || !(score > 0)) return Promise.resolve();
+    return L.PetStore.recordScore(ctx.fb, ctx.parejaId, ctx.role, toyId, score).then(function (r) {
+      if (r && r.saved) {
+        var rec = Object.assign({}, curState().records || {}); rec[toyId] = Object.assign({}, rec[toyId] || {}); rec[toyId][ctx.role] = r.score;
+        state = Object.assign({}, curState(), { records: rec }); playKey = '';
+        if (!quiet) toast('Nuevo récord guardado: ' + r.score);
+        render();
+      }
+    }).catch(function () {
+      var l = pendRecs().filter(function (x) { return !(x.toy === toyId && x.role === ctx.role && x.score <= score); });
+      l.push({ toy: toyId, role: ctx.role, parejaId: ctx.parejaId, score: score }); setPendRecs(l);
+      if (!quiet) toast('Sin conexión: tu récord de ' + score + ' se guardará en cuanto vuelva');
+    });
+  }
+  function reintentarRecords() {
+    var l = pendRecs().filter(function (x) { return ctx && x.role === ctx.role && x.parejaId === ctx.parejaId; });
+    if (!l.length) return;
+    setPendRecs(pendRecs().filter(function (x) { return !(ctx && x.role === ctx.role && x.parejaId === ctx.parejaId); }));
+    l.forEach(function (x) { saveRecordOnly(x.toy, x.score, false); });
+  }
   function commit(type, opts) {
-    if (busy) return;
+    if (busy) { if (type === 'play' && opts && opts.score > 0) saveRecordOnly(opts.toy, opts.score); return; }
     busy = true;
     var before = type === 'feed' ? hungerNow() : type === 'play' ? moodNow() : 0;
     L.PetStore.act(ctx.fb, ctx.parejaId, ctx.people, ctx.role, type, opts).then(function (r) {
       busy = false;
+      if (r.error && type === 'play' && opts && opts.score > 0 && r.error !== 'sin-juguete') saveRecordOnly(opts.toy, opts.score);
       if (r.error === 'muerta') { maybeDeath(curState()); return toast('Dopi se ha ido…'); }
       if (r.error === 'cooldown') return toast('Aún descansa de eso · vuelve en ' + fmt(r.left));
       if (r.error === 'cansada') return toast('Está muy cansada para jugar 😴 Déjala dormir un poco');
@@ -510,7 +536,7 @@
         if (r.state.needs.hunger >= L.FULL_AT) { toast('Dopi está llena 😊'); setTimeout(function () { if (mode === 'feed') endMode(); }, 1800); }
         else renderFeedTray();
       }
-    }).catch(function () { busy = false; toast('Sin conexión. Inténtalo de nuevo'); });
+    }).catch(function () { busy = false; if (type === 'play' && opts && opts.score > 0) saveRecordOnly(opts.toy, opts.score); else toast('Sin conexión. Inténtalo de nuevo'); });
   }
 
   /* ---------- modos de interacción ---------- */
@@ -1153,6 +1179,7 @@
       render();
     }, function () { /* sin permisos o sin red: se queda con lo último */ });
     timer = setInterval(function () { maybeDeath(state); render(); }, 30000);
+    setTimeout(reintentarRecords, 4000);
   }
   function stop() {
     if (unsub) { unsub(); unsub = null; }
