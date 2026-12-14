@@ -1557,7 +1557,10 @@ function wireEventoDeleteButtons() {
       const id = btn.dataset.id;
       if (!id) return;
       try {
+        const ev = eventosCustomCache.find(x => x.id === id);
         await deleteDoc(doc(db, 'parejas', currentRole.parejaId, 'eventos', id));
+        // si venía de un plan (Nosotros → Planes), el plan se queda sin fecha
+        if (ev && ev.planId) { try { await updateDoc(doc(db, 'parejas', currentRole.parejaId, 'planes', ev.planId), { fecha: '', eventoId: '' }); } catch (e2) { } }
         await loadEventosCustom();
         renderCalendar();
         loadFechasImportantes();

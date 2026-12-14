@@ -1,8 +1,11 @@
 // ─────────────────────────────────────────────
-// Nosotros: lista de cosas por hacer juntos, planes a futuro, cartas cerradas y logros.
-//  · Lista y Planes comparten colección: parejas/<id>/planes/<plan>
-//      { texto, autor, tipo: 'hacer'|'futuro', categoria, horizonte, estado: 'pendiente'|'hecho',
-//        hechoPor, hechoFecha, creado }
+// Nosotros: planes (con fecha opcional), pelis y series, cartas cerradas y logros.
+//  · Planes y Pelis comparten colección: parejas/<id>/planes/<plan>
+//      { texto, autor, tipo: 'futuro'|'pelis', categoria, horizonte, estado: 'pendiente'|'hecho',
+//        hechoPor, hechoFecha, creado, fecha?: 'YYYY-MM-DD', eventoId? }
+//    (los antiguos tipo 'hacer' se pasan a 'futuro' / «Algún día» al cargar)
+//  · Un plan con fecha crea un evento en parejas/<id>/eventos (frecuencia 'unico'): sale en el calendario
+//    de Fechas y eventos-notifier avisa 7, 3 y 1 días antes y el mismo día.
 //  · Cartas: parejas/<id>/cartas/<carta>
 //      { de, para, titulo, texto, creado, abiertaEn }   (el texto solo se enseña al abrir el sobre)
 //  · Logros: parejas/<id>/logros/<logroId>
@@ -38,7 +41,7 @@ const PLATAFORMAS = ['Netflix', 'HBO Max', 'Disney+', 'Prime Video', 'Apple TV+'
 let C = null;
 let enlazado = false;
 const S = {
-  sub: 'lista', lista: 'cosas', formato: 'peli', plat: '',
+  sub: 'planes', lista: 'pelis', fecha: '', fechaId: null, formato: 'peli', plat: '',
   q: '', res: [], sel: null, sinClave: false, buscando: false, detId: null,
   planes: [], cartas: [], logros: {},
   cat: 'otro', horizonte: 'proximos',
@@ -58,6 +61,13 @@ const rol = () => C.role();
 const col = nombre => collection(C.db, 'parejas', rol().parejaId, nombre);
 const ref = (nombre, id) => doc(C.db, 'parejas', rol().parejaId, nombre, id);
 const ahora = () => new Date().toISOString();
+const pad2 = n => String(n).padStart(2, '0');
+const hoyIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+const diasHasta = iso => { const [y, m, d] = iso.split('-').map(Number), [y0, m0, d0] = hoyIso().split('-').map(Number); return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(y0, m0 - 1, d0)) / 86400000); };
+const fechaPlanTxt = iso => new Date(iso + 'T00:00:00').toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' }).replace('.', '');
+const cuandoTxt = d => d < 0 ? `pasó hace ${-d} día${d === -1 ? '' : 's'}` : d === 0 ? 'hoy' : d === 1 ? 'mañana' : `en ${d} días`;
+const EMOJI_CAT = { viaje: '✈️', cita: '🍷', hogar: '🏠', regalo: '🎁', otro: '⭐' };
+const fechaValida = f => /^\d{4}-\d{2}-\d{2}$/.test(f || '');
 const nombreDe = r => C.nombre(r) || 'tu pareja';
 const icOr = (nombres, s) => ic([].concat(nombres).find(n => document.getElementById('ic-' + n)) || [].concat(nombres).slice(-1)[0], s);
 const ic = (n, s) => `<svg class="dp-ic"${s ? ` style="--ic:${s}px"` : ''} aria-hidden="true"><use href="#ic-${n}"/></svg>`;
@@ -83,6 +93,11 @@ async function cargar() {
     S.planes = []; p.forEach(d => S.planes.push({ id: d.id, ...d.data() }));
     S.cartas = []; c.forEach(d => S.cartas.push({ id: d.id, ...d.data() }));
     S.logros = {}; l.forEach(d => { S.logros[d.id] = d.data(); });
+    // Lista y Planes se unen: lo que había en «Por hacer» pasa a Planes («Algún día»)
+    S.planes.filter(x => x.tipo !== 'pelis' && x.tipo !== 'futuro').forEach(x => {
+      x.tipo = 'futuro'; x.horizonte = x.horizonte || 'algun';
+      updateDoc(ref('planes', x.id), { tipo: 'futuro', horizonte: x.horizonte }).catch(() => { });
+    });
     S.cargado = true;
   } catch (e) { console.warn('Nosotros: no se pudo cargar', e); }
 }
@@ -95,27 +110,62 @@ async function refrescar() {
 // ─────────────────────────────────────────────
 // Planes (lista + planes a futuro)
 // ─────────────────────────────────────────────
-const planesDe = tipo => S.planes.filter(p => (p.tipo || 'hacer') === tipo);
+const planesDe = tipo => S.planes.filter(p => (p.tipo || 'futuro') === tipo);
 const deLista = () => S.planes.filter(p => p.tipo !== 'pelis');
 const estaHecho = p => p.estado === 'hecho';
 
-async function crearPlan(tipo) {
+// Un plan con fecha (y sin cumplir) tiene su evento en el calendario; si no, no.
+async function sincronizarEvento(p) {
+  const quiere = p.tipo === 'futuro' && fechaValida(p.fecha) && !estaHecho(p) && p.fecha >= hoyIso();
+  try {
+    if (quiere) {
+      const datos = { nombre: p.texto, fecha: p.fecha, frecuencia: 'unico', visibilidad: 'compartido', emoji: EMOJI_CAT[p.categoria] || '⭐', autor: p.autor, planId: p.id };
+      if (p.eventoId) await setDoc(ref('eventos', p.eventoId), datos, { merge: true });
+      else {
+        const r = await addDoc(col('eventos'), { ...datos, creado: ahora() });
+        p.eventoId = r.id; await updateDoc(ref('planes', p.id), { eventoId: r.id });
+      }
+    } else if (p.eventoId) {
+      const id = p.eventoId; p.eventoId = '';
+      await deleteDoc(ref('eventos', id));
+      await updateDoc(ref('planes', p.id), { eventoId: '' });
+    }
+  } catch (e) { console.warn('Nosotros: no se pudo sincronizar con el calendario', e); }
+}
+async function crearPlan() {
   const inp = $('nos-texto');
   const texto = (inp?.value || '').trim();
   if (!texto) { S.msg = 'Escribe primero qué os apetece.'; return render(); }
+  const fecha = fechaValida(S.fecha) && S.fecha >= hoyIso() ? S.fecha : '';
+  if (S.fecha && !fecha) { S.msg = 'Esa fecha ya pasó. Elige una de hoy en adelante.'; return render(); }
   const plan = {
-    texto: texto.slice(0, 160), autor: rol().role, tipo, categoria: S.cat,
+    texto: texto.slice(0, 160), autor: rol().role, tipo: 'futuro', categoria: S.cat,
     estado: 'pendiente', creado: ahora()
   };
-  if (tipo === 'futuro') plan.horizonte = S.horizonte;
+  plan.horizonte = fecha ? (fecha.slice(0, 4) === hoyIso().slice(0, 4) ? 'ano' : 'proximos') : S.horizonte;
+  if (fecha) plan.fecha = fecha;
+  let nuevo = null;
   try {
     const r = await addDoc(col('planes'), plan);
-    S.planes.push({ id: r.id, ...plan });
-    S.msg = ''; if (inp) inp.value = '';
-    C.enviarPush(rol().partner, '+Dopamina', `${rol().displayName} ha añadido algo a vuestra lista juntos`, 'plan-nuevo');
+    nuevo = { id: r.id, ...plan }; S.planes.push(nuevo);
+    S.msg = ''; S.fecha = ''; if (inp) inp.value = '';
+    C.enviarPush(rol().partner, '+Dopamina', fecha
+      ? `${rol().displayName} ha añadido un plan para el ${fechaPlanTxt(fecha)}: ${plan.texto.slice(0, 50)}`
+      : `${rol().displayName} ha añadido algo a vuestros planes`, 'plan-nuevo');
   } catch (e) { S.msg = 'No se pudo guardar. Inténtalo de nuevo.'; }
   render();
+  if (nuevo && fecha) await sincronizarEvento(nuevo);
   evaluar();
+}
+async function guardarFecha(id, fecha) {
+  const p = S.planes.find(x => x.id === id); if (!p) return;
+  if (fecha && (!fechaValida(fecha) || fecha < hoyIso())) { S.msg = 'Elige una fecha de hoy en adelante.'; return render(); }
+  p.fecha = fecha || '';
+  if (fecha) p.horizonte = fecha.slice(0, 4) === hoyIso().slice(0, 4) ? 'ano' : 'proximos';
+  S.fechaId = null; S.msg = ''; render();
+  try { await updateDoc(ref('planes', id), fecha ? { fecha, horizonte: p.horizonte } : { fecha: '' }); } catch (e) { await refrescar(); return; }
+  await sincronizarEvento(p);
+  if (fecha) C.enviarPush(rol().partner, '+Dopamina', `${rol().displayName} ha puesto fecha a un plan: ${fechaPlanTxt(fecha)}`, 'plan-fecha');
 }
 async function alternarPlan(id) {
   const p = S.planes.find(x => x.id === id); if (!p) return;
@@ -126,38 +176,50 @@ async function alternarPlan(id) {
   Object.assign(p, cambios);
   render();
   try { await updateDoc(ref('planes', id), cambios); } catch (e) { await refrescar(); return; }
+  if (p.tipo !== 'pelis') sincronizarEvento(p);
   if (hecho && p.tipo !== 'pelis') {
     C.enviarPush(rol().partner, '+Dopamina', `Habéis cumplido algo de vuestra lista: ${p.texto.slice(0, 60)}`, 'plan-hecho');
     evaluar();
   }
 }
 async function borrarPlan(id) {
+  const viejo = S.planes.find(p => p.id === id);
   S.planes = S.planes.filter(p => p.id !== id); S.borrarId = null; render();
-  try { await deleteDoc(ref('planes', id)); } catch (e) { await refrescar(); }
+  try { await deleteDoc(ref('planes', id)); } catch (e) { await refrescar(); return; }
+  if (viejo && viejo.eventoId) { try { await deleteDoc(ref('eventos', viejo.eventoId)); } catch (e) { } }
 }
 
 function filaPlan(p) {
   const hecho = estaHecho(p), c = catDe(p.categoria);
+  const conFecha = fechaValida(p.fecha);
   const meta = [nombreDe(p.autor), hecho ? 'cumplido ' + fechaCorta(p.hechoFecha) : fechaCorta(p.creado)];
-  if (p.tipo === 'futuro' && p.horizonte) meta.unshift(HORIZONTES.find(h => h.id === p.horizonte)?.label || '');
+  if (p.tipo === 'futuro' && p.horizonte && !conFecha) meta.unshift(HORIZONTES.find(h => h.id === p.horizonte)?.label || '');
+  const d = conFecha ? diasHasta(p.fecha) : null;
+  const cuando = conFecha ? `<span class="nos-fecha-tag ${!hecho && d < 0 ? 'pasada' : ''} ${!hecho && d >= 0 && d <= 1 ? 'cerca' : ''}">${ic('calendario', 13)}${esc(fechaPlanTxt(p.fecha))}${hecho ? '' : ' · ' + esc(cuandoTxt(d))}</span>` : '';
   const confirmar = S.borrarId === p.id;
+  const editor = S.fechaId === p.id ? `<span class="nos-fecha-ed"><input type="date" id="nos-fecha-ed" value="${conFecha ? esc(p.fecha) : ''}" min="${hoyIso()}" />
+      <button type="button" class="nos-mini nos-mini-si" data-act="fecha-guardar" data-id="${esc(p.id)}">Guardar</button>
+      ${conFecha ? `<button type="button" class="nos-mini" data-act="fecha-quitar" data-id="${esc(p.id)}">Quitar</button>` : ''}
+      <button type="button" class="nos-mini nos-mini-no" data-act="fecha-cerrar">Cancelar</button></span>` : '';
+  const btnFecha = p.tipo === 'futuro' && !hecho ? `<button type="button" class="nos-del nos-cal ${conFecha ? 'on' : ''}" data-act="fecha-abrir" data-id="${esc(p.id)}" aria-label="${conFecha ? 'Cambiar fecha' : 'Poner fecha'}">${ic('calendario', 18)}</button>` : '';
   return `<li class="nos-item ${hecho ? 'is-hecho' : ''} ${p.autor === rol().role ? 'es-mio' : 'es-suyo'}">
     <button type="button" class="nos-check" data-act="toggle" data-id="${esc(p.id)}" aria-pressed="${hecho}" aria-label="${hecho ? 'Desmarcar' : 'Marcar como cumplido'}">${hecho ? ic('check', 18) : ''}</button>
     <span class="nos-item-ic">${ic(c.icono, 22)}</span>
-    <span class="nos-item-main"><span class="nos-item-t">${esc(p.texto)}</span><span class="nos-item-m">${esc(meta.filter(Boolean).join(' · '))}</span></span>
+    <span class="nos-item-main"><span class="nos-item-t">${esc(p.texto)}</span>${cuando}<span class="nos-item-m">${esc(meta.filter(Boolean).join(' · '))}</span>${editor}</span>
     ${confirmar
       ? `<span class="nos-conf"><button type="button" class="nos-mini nos-mini-no" data-act="borrar-no">No</button><button type="button" class="nos-mini nos-mini-si" data-act="borrar-si" data-id="${esc(p.id)}">Borrar</button></span>`
-      : `<button type="button" class="nos-del" data-act="borrar-pedir" data-id="${esc(p.id)}" aria-label="Borrar">${ic('cerrar', 14)}</button>`}
+      : `${btnFecha}<button type="button" class="nos-del" data-act="borrar-pedir" data-id="${esc(p.id)}" aria-label="Borrar">${ic('cerrar', 14)}</button>`}
   </li>`;
 }
-function formPlan(tipo) {
+function formPlan() {
   const chips = CATEGORIAS.map(c => `<button type="button" class="nos-chip ${S.cat === c.id ? 'on' : ''}" data-act="cat" data-v="${c.id}">${ic(c.icono, 18)}<span>${c.label}</span></button>`).join('');
-  const hor = tipo === 'futuro'
-    ? `<div class="nos-chips nos-chips-h">${HORIZONTES.map(h => `<button type="button" class="nos-chip nos-chip-txt ${S.horizonte === h.id ? 'on' : ''}" data-act="hor" data-v="${h.id}">${h.label}</button>`).join('')}</div>` : '';
-  const ph = tipo === 'futuro' ? 'Un plan a futuro: ver la aurora boreal…' : 'Algo por hacer juntos: ver el atardecer en…';
+  const hor = S.fecha ? '' : `<div class="nos-chips nos-chips-h">${HORIZONTES.map(h => `<button type="button" class="nos-chip nos-chip-txt ${S.horizonte === h.id ? 'on' : ''}" data-act="hor" data-v="${h.id}">${h.label}</button>`).join('')}</div>`;
   return `<div class="nos-form">
-    <div class="nos-row"><input id="nos-texto" type="text" maxlength="160" placeholder="${ph}" autocomplete="off" /><button type="button" class="btn-primary nos-add" data-act="${tipo === 'futuro' ? 'crear-futuro' : 'crear-hacer'}">Añadir</button></div>
+    <div class="nos-row"><input id="nos-texto" type="text" maxlength="160" placeholder="Un plan juntos: ver la aurora boreal…" autocomplete="off" /><button type="button" class="btn-primary nos-add" data-act="crear-futuro">Añadir</button></div>
     <div class="nos-chips">${chips}</div>${hor}
+    <div class="nos-fecha-row"><label for="nos-fecha">${ic('calendario', 18)}<span>Fecha concreta <small>(opcional)</small></span></label>
+      <input id="nos-fecha" type="date" min="${hoyIso()}" value="${esc(S.fecha)}" />${S.fecha ? '<button type="button" class="nos-mini" data-act="fecha-limpiar">Quitar</button>' : ''}</div>
+    ${S.fecha ? '<p class="nos-aviso">Saldrá en el calendario de Fechas y os avisaremos 7, 3 y 1 día antes, y el mismo día.</p>' : ''}
     ${S.msg ? `<p class="nos-msg">${esc(S.msg)}</p>` : ''}
   </div>`;
 }
@@ -166,10 +228,7 @@ function seccionHechas(lista, clave, titulo) {
   const abierto = S.abiertos[clave];
   return `<details class="nos-det" ${abierto ? 'open' : ''}><summary data-act="sec" data-k="${clave}">${titulo} <span class="nos-cnt">${lista.length}</span></summary><ul class="nos-list">${lista.map(filaPlan).join('')}</ul></details>`;
 }
-function selectorLista() {
-  const b = (id, t) => `<button type="button" class="nos-seg-b ${S.lista === id ? 'on' : ''}" data-act="lista" data-v="${id}">${t}</button>`;
-  return `<div class="nos-seg" role="tablist">${b('cosas', 'Por hacer')}${b('pelis', 'Pelis y series')}</div>`;
-}
+const selectorLista = () => '';
 // ── Pelis y series ──
 const pelisPend = () => planesDe('pelis').filter(p => !estaHecho(p)).sort(ordenarPorCreado);
 const pelisVistas = () => planesDe('pelis').filter(estaHecho).sort((a, b) => String(b.hechoFecha || '').localeCompare(String(a.hechoFecha || '')));
@@ -224,7 +283,7 @@ async function buscar(q) {
   S.buscando = false; pintarBusca();
 }
 function alEscribirPeli(ev) {
-  if (ev.target.id !== 'nos-texto' || S.sub !== 'lista' || S.lista !== 'pelis') return;
+  if (ev.target.id !== 'nos-texto' || S.sub !== 'pelis') return;
   const q = ev.target.value.trim(); S.q = q;
   if (S.sel && q !== S.sel.titulo) { S.sel = null; }
   clearTimeout(tBusca);
@@ -308,24 +367,18 @@ function htmlPelis() {
     (pend.length ? `<h3 class="nos-h">Por ver</h3><ul class="nos-list">${pend.map(filaPeli).join('')}</ul>` : '') + vacio +
     (vistas.length ? `<details class="nos-det" ${S.abiertos.vistas ? 'open' : ''}><summary data-act="sec" data-k="vistas">Vistas juntos <span class="nos-cnt">${vistas.length}</span></summary><ul class="nos-list">${vistas.map(filaPeli).join('')}</ul></details>` : '');
 }
-function htmlLista() {
-  if (S.lista === 'pelis') return htmlPelis();
-  const todos = planesDe('hacer').sort(ordenarPorCreado);
-  const pend = todos.filter(p => !estaHecho(p)), hechos = todos.filter(estaHecho).reverse();
-  const vacio = !todos.length ? `<div class="nos-vacio">${ic('lista', 40)}<p>Aquí van las cosas que queréis hacer juntos, grandes o pequeñas.</p></div>` : '';
-  return selectorLista() + formPlan('hacer') +
-    (pend.length ? `<ul class="nos-list">${pend.map(filaPlan).join('')}</ul>` : '') + vacio +
-    seccionHechas(hechos, 'hechasLista', 'Hechas juntos');
-}
 function htmlPlanes() {
   const todos = planesDe('futuro').sort(ordenarPorCreado);
   const pend = todos.filter(p => !estaHecho(p)), hechos = todos.filter(estaHecho).reverse();
+  const conFecha = pend.filter(p => fechaValida(p.fecha)).sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const sinFecha = pend.filter(p => !fechaValida(p.fecha));
+  const bloqueFecha = conFecha.length ? `<h3 class="nos-h">Con fecha</h3><ul class="nos-list">${conFecha.map(filaPlan).join('')}</ul>` : '';
   const grupos = HORIZONTES.map(h => {
-    const l = pend.filter(p => (p.horizonte || 'proximos') === h.id);
+    const l = sinFecha.filter(p => (p.horizonte || 'proximos') === h.id);
     return l.length ? `<h3 class="nos-h">${h.label}</h3><ul class="nos-list">${l.map(filaPlan).join('')}</ul>` : '';
   }).join('');
-  const vacio = !todos.length ? `<div class="nos-vacio">${ic('pin', 40)}<p>Los sueños grandes también caben aquí: un viaje, una casa, un año nuevo juntos.</p></div>` : '';
-  return formPlan('futuro') + grupos + vacio + seccionHechas(hechos, 'hechasPlanes', 'Cumplidos');
+  const vacio = !todos.length ? `<div class="nos-vacio">${ic('pin', 40)}<p>Aquí van los planes que queréis hacer juntos, grandes o pequeños. Si les ponéis fecha, salen en el calendario y os avisamos.</p></div>` : '';
+  return formPlan() + bloqueFecha + grupos + vacio + seccionHechas(hechos, 'hechasPlanes', 'Cumplidos');
 }
 
 // ─────────────────────────────────────────────
@@ -613,7 +666,7 @@ function render() {
   document.querySelectorAll('.nos-subtab').forEach(b => b.classList.toggle('on', b.dataset.nos === S.sub));
   // no pisar lo que se está escribiendo
   const texto = $('nos-texto')?.value, ct = $('nos-carta-texto')?.value, ctt = $('nos-carta-titulo')?.value;
-  body.innerHTML = S.sub === 'lista' ? htmlLista() : S.sub === 'planes' ? htmlPlanes() : S.sub === 'cartas' ? htmlCartas() : htmlLogros();
+  body.innerHTML = S.sub === 'pelis' ? htmlPelis() : S.sub === 'planes' ? htmlPlanes() : S.sub === 'cartas' ? htmlCartas() : htmlLogros();
   if (texto && $('nos-texto')) $('nos-texto').value = texto;
   if (ct && $('nos-carta-texto')) $('nos-carta-texto').value = ct;
   if (ctt && $('nos-carta-titulo')) $('nos-carta-titulo').value = ctt;
@@ -638,7 +691,6 @@ function onClick(ev) {
   if (a === 'sec') { ev.preventDefault(); const d = el.parentElement; S.abiertos[el.dataset.k] = !d.open; d.open = !d.open; return; }
   if (a === 'cat') { S.cat = el.dataset.v; return render(); }
   if (a === 'hor') { S.horizonte = el.dataset.v; return render(); }
-  if (a === 'lista') { S.lista = el.dataset.v; S.msg = ''; S.borrarId = null; return render(); }
   if (a === 'formato') { S.formato = el.dataset.v; return render(); }
   if (a === 'plat') { S.plat = S.plat === el.dataset.v ? '' : el.dataset.v; return render(); }
   if (a === 'elegir') return elegirResultado(+el.dataset.i);
@@ -646,8 +698,12 @@ function onClick(ev) {
   if (a === 'det') { S.detId = S.detId === id ? null : id; return render(); }
   if (a === 'crear-peli') return crearPeli();
   if (a === 'nota') return ponerNota(id, +el.dataset.v);
-  if (a === 'crear-hacer') return crearPlan('hacer');
-  if (a === 'crear-futuro') return crearPlan('futuro');
+  if (a === 'crear-futuro') return crearPlan();
+  if (a === 'fecha-abrir') { S.fechaId = S.fechaId === id ? null : id; S.borrarId = null; return render(); }
+  if (a === 'fecha-cerrar') { S.fechaId = null; return render(); }
+  if (a === 'fecha-guardar') return guardarFecha(id, $('nos-fecha-ed')?.value || '');
+  if (a === 'fecha-quitar') return guardarFecha(id, '');
+  if (a === 'fecha-limpiar') { S.fecha = ''; return render(); }
   if (a === 'toggle') return alternarPlan(id);
   if (a === 'borrar-pedir') { S.borrarId = id; return render(); }
   if (a === 'borrar-no') { S.borrarId = null; return render(); }
@@ -664,7 +720,7 @@ function mostrar() {
   render();
   refrescar().then(() => { render(); evaluar(); });
 }
-function irA(sub) { S.sub = sub; S.msg = ''; S.borrarId = null; render(); if (sub === 'logros') evaluar(); }
+function irA(sub) { S.sub = sub; S.msg = ''; S.borrarId = null; S.fechaId = null; render(); if (sub === 'logros') evaluar(); }
 
 function init(ctx) {
   C = ctx;
@@ -673,6 +729,7 @@ function init(ctx) {
   document.querySelectorAll('.nos-subtab').forEach(b => b.addEventListener('click', () => irA(b.dataset.nos)));
   $('tab-nosotros')?.addEventListener('click', onClick);
   $('tab-nosotros')?.addEventListener('input', alEscribirPeli);
+  $('tab-nosotros')?.addEventListener('change', ev => { if (ev.target.id === 'nos-fecha') { S.fecha = ev.target.value || ''; S.msg = ''; render(); } });
   $('modal-carta')?.addEventListener('click', onClick);
   $('modal-logro')?.addEventListener('click', ev => { if (ev.target === $('modal-logro')) cerrarLogro(false); else onClick(ev); });
   document.addEventListener('keydown', ev => {

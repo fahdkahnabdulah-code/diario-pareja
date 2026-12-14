@@ -133,3 +133,15 @@ button.nos-star { cursor: pointer; }
 .nos-det-in { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
 .nos-det-m { font-size: 12px; color: var(--text-muted); }
 .nos-det-s { font-size: 12.5px; line-height: 1.4; color: var(--text); }
+
+/* Planes con fecha */
+.nos-fecha-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.nos-fecha-row label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-muted); }
+.nos-fecha-row label small { opacity: .8; }
+.nos-fecha-row input[type="date"], .nos-fecha-ed input[type="date"] { font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 7px 10px; min-width: 0; color-scheme: light dark; }
+.nos-fecha-tag { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; font-size: 11.5px; font-weight: 600; color: var(--teal-dark); background: var(--teal-light); border-radius: 999px; padding: 2px 9px 2px 7px; }
+.nos-fecha-tag.cerca { color: var(--gold-dark); background: var(--gold-light); }
+.nos-fecha-tag.pasada { color: var(--text-muted); background: var(--bg); border: 1px solid var(--border); }
+.nos-fecha-ed { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.nos-cal.on { opacity: 1; color: var(--teal-dark); }
+.nos-aviso { margin: 8px 0 0; }
